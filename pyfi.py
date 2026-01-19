@@ -9,8 +9,8 @@ class Expression:
   def numeric_value():
     pass
 
-  def simplify(self):
-    # Default implementation of simplify does nothing.
+  def simplified(self):
+    # Default implementation of simplified does nothing.
     return self
 
 class LeafExpression(Expression):
@@ -61,12 +61,12 @@ class SqrtExpr(SingularExpression):
   def str(self):
     return f"sqrt({self._child.str()})"
 
-  def simplify(self):
+  def simplified(self):
     try:
       value = self.numeric_value()
       return ConstantExpr(value)
     except NonNumericValue:
-      return self
+      return SqrtExpr(self._child.simplified())
     
 
 
@@ -89,6 +89,13 @@ class DivExpr(BinaryExpression):
   def str(self):
     return f"({self._a.str()} / {self._b.str()})"
 
+  def simplified(self):
+    try:
+      value = self.numeric_value()
+      return ConstantExpr(value)
+    except NonNumericValue:
+      return DivExpr(self._a.simplified(), self._b.simplified())
+
 class PowExpr(BinaryExpression):
   def __init__(self, a: Expression, b: Expression):
     super().__init__(a, b)
@@ -99,16 +106,12 @@ class PowExpr(BinaryExpression):
   def str(self):
     return f"({self._a.str()} ^ {self._b.str()})"
 
-class EqExpr(BinaryExpression):
-  def __init__(self, a: Expression, b: Expression):
-    super().__init__(a, b)
-
-  def numeric_value(self):
-    raise ValueError("Equations do not have numeric values")
-
-  def str(self):
-    return f"{self._a.str()} = {self._b.str()}"
-
+  def simplified(self):
+    try:
+      value = self.numeric_value()
+      return ConstantExpr(value)
+    except NonNumericValue:
+      return PowExpr(self._a.simplified(), self._b.simplified())
 
 class MultiExpression(Expression):
   """ A MultiExpression has any number of children. """
@@ -129,6 +132,19 @@ class SumExpr(MultiExpression):
   def str(self):
     return "(" + " + ".join([c.str() for c in self._children]) + ")"
 
+  def simplified(self):
+    children = []
+    numeric_sum = 0
+    for c in self._children:
+      try:
+        value = c.numeric_value()
+        numeric_sum += value
+      except NonNumericValue:
+        children.append(c)
+    if numeric_sum != 0:
+      children.append(ConstantExpr(numeric_sum))
+    return SumExpr(children)
+
 
 class MulExpr(MultiExpression):
   def __init__(self, children: List[Expression]):
@@ -142,6 +158,47 @@ class MulExpr(MultiExpression):
 
   def str(self):
     return "(" + " * ".join([c.str() for c in self._children]) + ")"
+
+  def simplified(self):
+    children = []
+    numeric_prod = 1.0
+    for c in self._children:
+      try:
+        value = c.numeric_value()
+        numeric_prod *= value
+      except NonNumericValue:
+        children.append(c)
+    if numeric_prod != 1.0:
+      children.append(ConstantExpr(numeric_prod))
+    return MulExpr(children)
+
+
+y = mx + b
+- ((m*x) + b)   -> Add   -b
+- (m*x)         -> Div   m
+- x
+
+y - b = mx + b - b
+(y - b)/m = (mx + b - b)/m
+
+
+class Equation():
+  def __init__(self, left: Expression, right: Expression):
+    self.left = left
+    self.right = right
+
+  def str(self):
+    return f"{self.left.str()} = {self.right.str()}"
+
+  def mul(self, expr):
+      return Equation(MulExpr(expr, self.left), MulExpr(expr, self.right))
+
+  def add(self, expr):
+      return Equation(MulExpr(expr, self.left), MulExpr(expr, self.right))
+
+  def simplified(self):
+      return Equation(self.left.simplified(), self.right.simplified())
+
 
 
 def replace_children(expr: Expression, children):
@@ -178,6 +235,28 @@ def replace(expr: Expression, replacements: Dict[str, float|Expression]):
   return replace_children(expr, new_children)
 
 
+
+def _path_recursive(cur: Expression, target_var: str, path_from_root) -> List[Expression]:
+  if isinstance(cur, VariableExpr):
+    if cur.varname() == target_var:
+      return path_from_root + [cur]
+    else:
+      return None
+
+  for child in cur.children():
+    path = _path_recursive(child, target_var, path_from_root + [cur])
+    if path:
+      return path
+  return None
+
+
+def path(root: Expression, target_var: str) -> Optional[List[Expression]]:
+  """ Find a path from root expression to a variable named target_var,
+  returning all nodes encountered along the way. If there are multiple paths,
+  only a single one is returned. """
+  return _path_recursive(root, target_var, [])
+
+
 fs_expr = EqExpr(
   VariableExpr("fs"),
   DivExpr(
@@ -191,6 +270,15 @@ fs_expr = EqExpr(
     )
   )
 )
+print(fs_expr.str())
+
+fs_2 = replace(fs_expr, {"cms": 2.0})
+print(fs_2.str())
+
+print([n.str() + "\n" for n in path(fs_expr._b, "mms")])
+
+fs_3 = fs_2.simplified()
+print(fs_3.str())
 #Fs = 1/sqrt(2π*Cms*Mms)
 
 BL = "bl"
