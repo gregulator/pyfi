@@ -1,285 +1,6 @@
 import math
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, overload
 import dataclasses
-
-class NonNumericValue(Exception):
-  pass
-
-class Expression:
-  def numeric_value():
-    pass
-
-  def simplified(self):
-    # Default implementation of simplified does nothing.
-    return self
-
-class LeafExpression(Expression):
-  """ A LeafExpression has no child expressions. """
-  def children(self):
-    return []
-
-class ConstantExpr(LeafExpression):
-  def __init__(self, value):
-    self._value = value
-
-  def numeric_value(self):
-    return self._value
-
-  def str(self):
-    return f"{self._value}"
-
-class VariableExpr(LeafExpression):
-  def __init__(self, varname):
-    self._varname = varname 
-
-  def numeric_value(self):
-    raise NonNumericValue("Variable {self._varname} has unknown numeric value")
-
-  def varname(self):
-    return self._varname
-
-  def str(self):
-    return self._varname
-
-
-class SingularExpression(Expression):
-  """ A SingularExpression has one child. """
-  def __init__(self, child: Expression):
-    self._child = child
-
-  def children(self):
-    return [self._child]
-
-
-class SqrtExpr(SingularExpression):
-  def __init__(self, child: Expression):
-    super().__init__(child)
-
-  def numeric_value(self):
-    return math.sqrt(self._child.numeric_value())
-
-  def str(self):
-    return f"sqrt({self._child.str()})"
-
-  def simplified(self):
-    try:
-      value = self.numeric_value()
-      return ConstantExpr(value)
-    except NonNumericValue:
-      return SqrtExpr(self._child.simplified())
-    
-
-
-class BinaryExpression(Expression):
-  """ A BinaryExpression has two child expressions. """
-  def __init__(self, a: Expression, b: Expression):
-    self._a = a
-    self._b = b
-
-  def children(self):
-    return [self._a, self._b]
-
-class DivExpr(BinaryExpression):
-  def __init__(self, a: Expression, b: Expression):
-    super().__init__(a, b)
-
-  def numeric_value(self):
-    return self._a.numeric_value() / self._b.numeric_value()
-
-  def str(self):
-    return f"({self._a.str()} / {self._b.str()})"
-
-  def simplified(self):
-    try:
-      value = self.numeric_value()
-      return ConstantExpr(value)
-    except NonNumericValue:
-      return DivExpr(self._a.simplified(), self._b.simplified())
-
-class PowExpr(BinaryExpression):
-  def __init__(self, a: Expression, b: Expression):
-    super().__init__(a, b)
-
-  def numeric_value(self):
-    return math.pow(self._a.numeric_value(), self._b.numeric_value())
-
-  def str(self):
-    return f"({self._a.str()} ^ {self._b.str()})"
-
-  def simplified(self):
-    try:
-      value = self.numeric_value()
-      return ConstantExpr(value)
-    except NonNumericValue:
-      return PowExpr(self._a.simplified(), self._b.simplified())
-
-class MultiExpression(Expression):
-  """ A MultiExpression has any number of children. """
-  def __init__(self, children):
-    self._children = children
-
-  def children(self):
-    return self._children
-
-
-class SumExpr(MultiExpression):
-  def __init__(self, children):
-    super().__init__(children)
-
-  def numeric_value(self):
-    return sum(children)
-
-  def str(self):
-    return "(" + " + ".join([c.str() for c in self._children]) + ")"
-
-  def simplified(self):
-    children = []
-    numeric_sum = 0
-    for c in self._children:
-      try:
-        value = c.numeric_value()
-        numeric_sum += value
-      except NonNumericValue:
-        children.append(c)
-    if numeric_sum != 0:
-      children.append(ConstantExpr(numeric_sum))
-    return SumExpr(children)
-
-
-class MulExpr(MultiExpression):
-  def __init__(self, children: List[Expression]):
-    super().__init__(children)
-
-  def numeric_value(self):
-    product = 1
-    for c in self._children:
-      product *= c.numeric_value()
-    return product
-
-  def str(self):
-    return "(" + " * ".join([c.str() for c in self._children]) + ")"
-
-  def simplified(self):
-    children = []
-    numeric_prod = 1.0
-    for c in self._children:
-      try:
-        value = c.numeric_value()
-        numeric_prod *= value
-      except NonNumericValue:
-        children.append(c)
-    if numeric_prod != 1.0:
-      children.append(ConstantExpr(numeric_prod))
-    return MulExpr(children)
-
-
-y = mx + b
-- ((m*x) + b)   -> Add   -b
-- (m*x)         -> Div   m
-- x
-
-y - b = mx + b - b
-(y - b)/m = (mx + b - b)/m
-
-
-class Equation():
-  def __init__(self, left: Expression, right: Expression):
-    self.left = left
-    self.right = right
-
-  def str(self):
-    return f"{self.left.str()} = {self.right.str()}"
-
-  def mul(self, expr):
-      return Equation(MulExpr(expr, self.left), MulExpr(expr, self.right))
-
-  def add(self, expr):
-      return Equation(MulExpr(expr, self.left), MulExpr(expr, self.right))
-
-  def simplified(self):
-      return Equation(self.left.simplified(), self.right.simplified())
-
-
-
-def replace_children(expr: Expression, children):
-  """ Creates a new expressions of the same type as expr, but with the children
-  replaced with children. """
-  if isinstance(expr, LeafExpression):
-    return expr
-
-  if isinstance(expr, SingularExpression):
-    if len(children) != 1:
-      raise ValueError("Expected 1 child: {children}")
-    return expr.__class__(children[0])
-  elif isinstance(expr, BinaryExpression):
-    if len(children) != 2:
-      raise ValueError("Expected 2 children: {children}")
-    return expr.__class__(children[0], children[1])
-  elif isinstance(expr, MultiExpression):
-    return expr.__class__(children)
-
-
-def replace(expr: Expression, replacements: Dict[str, float|Expression]):
-  # If expression is a variable, do the replacement.
-  if type(expr) == VariableExpr:
-    if expr.varname() in replacements:
-      replacement = replacements[expr.varname()]
-      if isinstance(replacement, float) or isinstance(replace, int):
-        replacement = ConstantExpr(replacement)
-      return replacement
-
-  # Recursively replace in all child expressions.
-  new_children = []
-  for child in expr.children():
-    new_children.append(replace(child, replacements))
-  return replace_children(expr, new_children)
-
-
-
-def _path_recursive(cur: Expression, target_var: str, path_from_root) -> List[Expression]:
-  if isinstance(cur, VariableExpr):
-    if cur.varname() == target_var:
-      return path_from_root + [cur]
-    else:
-      return None
-
-  for child in cur.children():
-    path = _path_recursive(child, target_var, path_from_root + [cur])
-    if path:
-      return path
-  return None
-
-
-def path(root: Expression, target_var: str) -> Optional[List[Expression]]:
-  """ Find a path from root expression to a variable named target_var,
-  returning all nodes encountered along the way. If there are multiple paths,
-  only a single one is returned. """
-  return _path_recursive(root, target_var, [])
-
-
-fs_expr = EqExpr(
-  VariableExpr("fs"),
-  DivExpr(
-    ConstantExpr(1.0), 
-    SqrtExpr(
-      MulExpr([
-        ConstantExpr(2*3.1415), 
-        VariableExpr("cms"),
-        VariableExpr("mms"),
-      ])
-    )
-  )
-)
-print(fs_expr.str())
-
-fs_2 = replace(fs_expr, {"cms": 2.0})
-print(fs_2.str())
-
-print([n.str() + "\n" for n in path(fs_expr._b, "mms")])
-
-fs_3 = fs_2.simplified()
-print(fs_3.str())
-#Fs = 1/sqrt(2π*Cms*Mms)
 
 BL = "bl"
 CMS = "cms"
@@ -301,7 +22,7 @@ XMAX = "xmax"
 
 
 @dataclasses.dataclass
-class FundamentalParams:
+class FundamentalParamsDriver:
   # TODO: Check List
   bl: Optional[float] = None
   cms: Optional[float] = None
@@ -364,6 +85,48 @@ class DriverParams:
 
 #Fs = 1/sqrt(2π*Cms*Mms)
 #Fs = 1/sqrt(2π*(Vas/(𝜌c^2*Sd^2))*𝜌(BL)^2*Sd^2/(2π*Mms^2*Re))
+
+def calc_fs(cms: float, mms: float) -> float:
+  """ Calculates a driver's resonant frequency (Fs). """
+  return 1/math.sqrt(2*math.pi*cms*mms)
+
+def calc_ebp(fs: float, qes: float) -> float:
+  """ Calculates a driver's Efficiency Bandwidth Product (EBP).
+
+  The EBP is useful for determining a driver's suitability for various
+  enclosure types.
+  """
+  return fs/qes
+
+def calc_sealed_qtc(qts: float, vas: float, vc: float) -> float:
+  """ Calculates the box-speaker-damping (qtc) of a driver in a sealed
+  enclosure.
+  """
+  return qts*math.sqrt(vas/vc + 1.0)
+
+
+def calc_sealed_qtc(qts: float, vas: float, vc: float) -> float:
+  """ Calculates the box-speaker-damping (qtc) of a driver in a sealed
+  enclosure.
+  """
+  return qts*math.sqrt(vas/vc + 1.0)
+
+
+def calc_sealed_volume(qts: float, qtc: float, vas: float) -> float:
+  """ Calculate the sealed box volume necessary to achieve desired qts.
+  """
+  return vas/(math.pow(qtc/qts, 2.0) -1 )
+
+def calc_sealed_fc(vas: float, vc: float, fs: float) -> float:
+  """ Calculate the resonant frequency of a sealed box.
+  """
+  return fs*math.sqrt(vas/vc + 1.0)
+
+def calc_sealed_f3(qtc: float, fc: float) -> float:
+  """ Calculate -3db frequency of a sealed enclosure.
+  """
+  return math.sqrt(((1.0/(qtc*qtc) - 2.0) + math.sqrt(1.0/(qtc*qtc) + 4.0))/2.0)*fc
+
 
 
 
